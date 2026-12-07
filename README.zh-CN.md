@@ -134,6 +134,25 @@ strata.exe ^
 
 启动脚本：`start-heretic-256k.bat`（本机唯一保留的一份，已写入实测注释）。
 
+### 日常使用：serve 模式
+
+日常用常驻服务，而不是一次性测试：
+
+```bat
+start-heretic-serve.bat   ->  strata.exe --serve + strata-heretic-256k-serve.json
+```
+
+- 参数沿用 256K 最优配置；`--vision` 自动注入，并挂载 `mmproj-Qwen4-35B-A3B-Heretic-BF16.gguf` 支持图像输入。
+- 同时兼容 OpenAI `/v1/*` 与 Anthropic `/v1/messages`，任意客户端（含 DeepSeek Harness 等 Agent）把模型 ID 设为 `qwen4-35b-a3b-heretic-q4km`、baseUrl 填 serve 地址 + `/v1` 即可接入。
+- 脚本默认不开 MTP：草稿层需 3.92 GiB，6 GB 卡上本来就会被静默跳过。
+
+![真实流量下的 Monitor 面板](images/monitor-256k-serve.png)
+
+**截图说明（真实流量，非跑分）**：累计 47 次请求；decode 均值 35.5 tok/s，prefill 均值 490 tok/s；
+专家缓存 901 槽（1.6 GiB）在显存；显存 5.6 / 6 GB；上下文占用 12%（32K / 262K）。
+这是**在线均值**——prompt 复用率 92%、平均输出仅 313 token，所以读数比「256K 满上下文 greedy 基准 30.01 tok/s」高；
+两个数字描述的是同一台机器。
+
 ---
 
 ## 与上游 README 的对照
@@ -222,6 +241,59 @@ CPU 回退确实减少（`CPU experts 3.47 distinct / 3.47 routed per layer`）�
 
 当前 `profile_40x256.bin` 是 `qwen4_neutral_profile.py` 生成的**均匀排名占位表**
 （日志：`10240 ranked pairs, built for 10240 slots`），并非真实路由频率统计——这是目前最大的一处未榨干。
+
+---
+
+## 打包与复现步骤
+
+从原始 GGUF 到可启动的 pack，共四步。所有工具脚本都在引擎仓库里。
+
+### 第 1 步：拆分主干，剥出 PLE
+
+```bash
+python qwen4_split_gguf.py \
+  --in  Qwen4-35B-A3B-Heretic-Q4_K_M.gguf \
+  --trunk trunk40.gguf
+```
+
+为什么必须拆：原 GGUF 里含 `attn_qkv_gate` 合并张量，`iq_pack` 直接吃会被拒。
+拆出 40 层主干（trunk40.gguf），PLE（1.6 亿行查表）留在原文件里，由 `--ple-gguf` 单独加载。
+
+### 第 2 步：构建 native pack
+
+```bash
+python iq_pack.py --compat-bf16 \
+  --trunk trunk40.gguf \
+  --out   pack/
+```
+
+实测约 3 秒完成：901 个索引张量、252 个 canonical 张量转 native、arena 0.75 GiB、83 处量化转换；
+专家与 PLE 字节不变；产出 `native_experts.txt`（v3，40×256 = 19.5 GB）与 dense 782 MB。
+
+### 第 3 步：转换 MTP 草稿头
+
+```bash
+python mtp_qwen4_rt.py \
+  --in  mtp-Qwen4-35B-A3B-Heretic-Q8_0.gguf \
+  --out mtp/rt/
+```
+
+### 第 4 步：生成专家 profile（启动前置条件）
+
+```bash
+python qwen4_neutral_profile.py \
+  --layers 40 --slots 256 \
+  --out profile_40x256.bin
+```
+
+⚠️ 这一步不能省：native pack 强制要求 `--spec ≥ 2`，而 `--spec` 又需要 `--expert-profile`。
+注意这份 neutral profile 只是**均匀排名占位表**；要获得真实命中率，
+请用 `--serve` 配合 `--expert-profile-save` 让引擎自学习，下次启动时替换。
+
+### 第 5 步：启动
+
+用上面的「参数清单」或 `start-heretic-256k.bat` 启动即可。
+验证标准：日志出现 `expert cache 903 slots`、`decode ... 30.01 tok/s`、无 `out of memory`。
 
 ---
 
