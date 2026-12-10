@@ -7,6 +7,12 @@
 - 日期：2026-12-07
 - 报告版本：v1.0（对应引擎 0.1.75.1 / 上游 README 对应 0.1.74）
 
+**更新（2026-12-10）**：一夜调参产出新的生产配置与完整 A/B 记录——
+见 [Strata 引擎调参报告](STRATA-调参报告.md) / [Tuning Report (EN)](STRATA-Tuning-Report-EN.md)。
+最终生产配置：`--expert-cache 1200`（实得 1006–1008 专家槽）、`STRATA_ROUTE_TAIL_SKIP=0`、
+`--spec 2 --suffix-draft 3`；实测短自然文本 34–35 tok/s、满 260K 上下文约 30 tok/s。
+此前 `tail-skip=7` 的"+28%"被证实是重复 prompt 的虚高（真实价值 ≈1 tok/s），MTP 草稿头在 6 GB 卡上否决。
+
 ---
 
 ## 在一张 RTX A1000 6GB 上跑 Qwen4-35B-A3B：decode 30 tok/s
@@ -99,7 +105,7 @@ resident 155924, on the CPU 2938187 (share 0.56)
 | `--ple-gguf` | `E:\Strata-data\Qwen4-35B-A3B-Heretic-Q4_K_M.gguf` | 内嵌 1.6 亿行 PLE 查表 |
 | `--ple-io` | `mmap` | **Windows 上必须**；direct I/O 第一个 prompt 就死。实测 PLE 仅 287.5 ms，不是瓶颈 |
 | `--expert-profile` | `...\profile_40x256.bin` | 40×256 槽位排序表（10240 pairs） |
-| `--expert-cache` | `auto` | 引擎按空闲显存自分配 → 256K 下得 903 槽 |
+| `--expert-cache` | `1200`（serve）/ `auto`（单次测试） | serve 固定约 1006–1008 专家槽驻留显存；`auto` 在 256K 下得 903 槽 |
 | `--kv` | `k8v4` | 本机实测比 int8 快 **2.7 倍**（见下节） |
 | `--kv-resident` | `20480` | KV 主体移入锁页内存，VRAM 只留流式窗口 |
 | `--max-context` | `262400` | = 262144 + 256 生成余量（必须容纳 prompt + max-new） |
@@ -152,6 +158,12 @@ start-heretic-serve.bat   ->  strata.exe --serve + strata-heretic-256k-serve.jso
 专家缓存 901 槽（1.6 GiB）在显存；显存 5.6 / 6 GB；上下文占用 12%（32K / 262K）。
 这是**在线均值**——prompt 复用率 92%、平均输出仅 313 token，所以读数比「256K 满上下文 greedy 基准 30.01 tok/s」高；
 两个数字描述的是同一台机器。
+
+![Monitor 面板，2026-12-09 真实流量](images/monitor-256k-serve-2026-12-09.png)
+
+**截图说明（2026-12-09，真实流量）**：30 次请求；decode 均值 40.8 tok/s，prefill 均值 502 tok/s；
+专家缓存 1,006 槽（1.8 GiB）在显存；显存 5.8 / 6 GB；上下文占用 14%（37K / 262K）；GPU 43 °C / 7 W。
+与上图同一条 serve 链路，摄于 2026-12-09 调参会话期间。
 
 ---
 

@@ -7,6 +7,13 @@
 - Date: 2026-12-07
 - Report version: v1.0 (engine 0.1.75.1 / upstream README targets 0.1.74)
 
+**Update (2026-12-10)**: an overnight tuning session produced a new production config and a full A/B record —
+see [STRATA Tuning Report (EN)](STRATA-Tuning-Report-EN.md) / [Strata 引擎调参报告（中文）](STRATA-调参报告.md).
+Final production config: `--expert-cache 1200` (yields 1006–1008 expert slots), `STRATA_ROUTE_TAIL_SKIP=0`,
+`--spec 2 --suffix-draft 3`; measured 34–35 tok/s on short natural text and ~30 tok/s at full 260K context.
+The earlier `tail-skip=7` "+28%" turned out to be an artifact of repetitive prompts (real value ≈1 tok/s),
+and the MTP draft head was rejected on this 6 GB card.
+
 ---
 
 ## Running Qwen4-35B-A3B on an RTX A1000 6GB: 30 tok/s decode
@@ -99,7 +106,7 @@ once VRAM is consumed by the 7.97 GiB KV streaming window, expert slots collapse
 | `--ple-gguf` | `E:\Strata-data\Qwen4-35B-A3B-Heretic-Q4_K_M.gguf` | embeds the 160M-row PLE lookup table |
 | `--ple-io` | `mmap` | **required on Windows**; direct I/O dies on the first prompt. Measured PLE cost is only 287.5 ms, not a bottleneck |
 | `--expert-profile` | `...\profile_40x256.bin` | 40×256 slot ranking table (10240 pairs) |
-| `--expert-cache` | `auto` | the engine allocates from free VRAM → 903 slots at 256K |
+| `--expert-cache` | `1200` (serve) / `auto` (one-shot tests) | serve pins ~1006–1008 expert slots in VRAM; `auto` yields 903 slots at 256K |
 | `--kv` | `k8v4` | measured 2.7× faster than int8 here (see below) |
 | `--kv-resident` | `20480` | moves the bulk of K/V into pinned RAM; VRAM keeps only the streaming window |
 | `--max-context` | `262400` | = 262144 + 256 generation headroom (must fit prompt + max-new) |
@@ -152,6 +159,12 @@ strata-heretic-256k-serve.bat   ->  strata.exe --serve + strata-heretic-256k-ser
 prefill average 490 tok/s; 901 experts cached in VRAM (1.6 GiB); VRAM 5.6 / 6 GB; context fill 12% (32K of 262K).
 Note that this is a *live* average — with prompt caching hitting 92% and a short average output of 313 tokens,
 it reads higher than the 30.01 tok/s greedy benchmark at a saturated 256K context. Both numbers describe the same machine.
+
+![Monitor panel, live traffic on 2026-12-09](images/monitor-256k-serve-2026-12-09.png)
+
+**Screenshot notes (2026-12-09, live traffic)**: 30 requests served; decode average 40.8 tok/s,
+prefill average 502 tok/s; 1,006 experts cached in VRAM (1.8 GiB); VRAM 5.8 / 6 GB; context fill 14% (37K of 262K);
+GPU at 43 °C / 7 W. Same serve pipeline as above, captured during the 2026-12-09 tuning session.
 
 ---
 
